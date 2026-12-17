@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
 import { connectAndResolveOneDriveVideo } from "./onedrive";
+import { prepareOneDriveHls } from "./mediaWorker";
 import {
   Link2, Play, Pause, Radio, AudioLines, Info, ExternalLink,
   Volume2, VolumeX, Maximize, Minimize, PictureInPicture2,
@@ -150,7 +151,24 @@ export default function App() {
         setOneDriveFileName(file.name);
         setMode("direct");
         setSource(file.downloadUrl);
-        setMessage(`Connected to OneDrive: ${file.name}. The video is streamed from your OneDrive storage.`);
+        const workerConfigured = Boolean(import.meta.env.VITE_MEDIA_WORKER_URL);
+        if (workerConfigured) {
+          setMessage("OneDrive connected. Preparing both audio tracks for LinkPlay…");
+          try {
+            const prepared = await prepareOneDriveHls(file.downloadUrl, status => {
+              const phase = status.status === "probing" ? "Inspecting video and audio tracks" :
+                status.status === "processing" ? "Preparing video and audio streams" : "Waiting for media processor";
+              setMessage(phase + "… " + (status.progress || 0) + "%");
+            });
+            setMode("hls");
+            setSource(prepared.playlistUrl);
+            setMessage("Ready: " + prepared.audioTracks.length + " audio track(s) detected. Choose a track in the Audio language control.");
+          } catch (processingError) {
+            setMessage("Video connected, but multi-audio preparation failed: " + (processingError?.message || "Unknown processing error") + " Direct playback is available, but track switching may not be supported by this browser.");
+          }
+        } else {
+          setMessage("OneDrive connected. Direct playback is ready. To enable reliable switching between both audio tracks, deploy the media-worker service and configure VITE_MEDIA_WORKER_URL.");
+        }
       } catch (error) {
         setMessage(error?.message || "Could not connect to OneDrive.");
       } finally {
