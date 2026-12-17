@@ -11,7 +11,7 @@ import {
 const STARTER_LINK = "https://1drv.ms/v/c/1D270B48FF4AB1D5/IQRaij_E7QJiSLh_4yC0l61-AdBFdvDnLLPegk9WFb5gYdA";
 
 function getIframeSource(value) {
-  const match = value.match(/<iframe\\b[^>]*\\bsrc\\s*=\\s*["']([^"']+)["'][^>]*>/i);
+  const match = value.match(/<iframe\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/i);
   if (!match) return null;
   try {
     const url = new URL(match[1].replace(/&amp;/g, "&"));
@@ -33,7 +33,7 @@ function isOneDriveEmbedUrl(value) {
     return isOneDriveLink(value) && (url.pathname.toLowerCase().includes("embed") || url.searchParams.get("embed") === "1");
   } catch { return false; }
 }
-function isHlsLink(value) { return /\\.m3u8(?:$|[?#])/i.test(value); }
+function isHlsLink(value) { return /\.m3u8(?:$|[?#])/i.test(value); }
 function formatTime(value) {
   if (!Number.isFinite(value)) return "0:00";
   const mins = Math.floor(value / 60);
