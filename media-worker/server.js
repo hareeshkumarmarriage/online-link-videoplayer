@@ -1,0 +1,173 @@
+import express from "express";
+import cors from "cors";
+import { rateLimit } from "express-rate-limit";
+import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { mkdir, writeFile, rm, stat } from "node:fs/promises";
+import path from "node:path";
+
+const app = express();
+const port = Number(process.env.PORT || 8080);
+const dataDir = process.env.DATA_DIR || "/data";
+const hlsDir = path.join(dataDir, "hls");
+const jobs = new Map();
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || "").split(",").map(x => x.trim()).filter(Boolean);
+const maxBytes = Number(process.env.MAX_SOURCE_BYTES || 20 * 1024 * 1024 * 1024);
+const retentionMs = Number(process.env.RETENTION_HOURS || 24) * 60 * 60 * 1000;
+
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.length === 0 || allowedOrigins.includes(origin)) return callback(null, true);
+    return callback(new Error("Origin is not allowed"));
+  },
+  exposedHeaders: ["Content-Length", "Content-Range", "Accept-Ranges"],
+}));
+app.use(express.json({ limit: "16kb" }));
+app.use("/hls", express.static(hlsDir, {
+  setHeaders(res, filePath) {
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    if (filePath.endsWith(".m3u8")) res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
+    if (filePath.endsWith(".ts")) res.setHeader("Content-Type", "video/mp2t");
+  },
+}));
+app.use("/api/", rateLimit({ windowMs: 60_000, limit: 8, standardHeaders: "draft-7", legacyHeaders: false }));
+
+function run(command, args, timeoutMs = 6 * 60 * 60 * 1000) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", chunk => { stderr = (stderr + chunk.toString()).slice(-12000); });
+    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+    child.on("error", error => { clearTimeout(timer); reject(error); });
+    child.on("close", code => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(stderr || command + " exited with code " + code));
+    });
+  });
+}
+
+function validateSource(raw) {
+  let url;
+  try { url = new URL(raw); } catch { throw new Error("A valid OneDrive streaming URL is required."); }
+  const host = url.hostname.toLowerCase();
+  const allowed = host === "1drv.ms" || host.endsWith(".1drv.ms") ||
+    host === "1drv.com" || host.endsWith(".1drv.com") ||
+    host === "onedrive.live.com" || host.endsWith(".onedrive.live.com") ||
+    host === "sharepoint.com" || host.endsWith(".sharepoint.com") ||
+    host === "microsoft.com" || host.endsWith(".microsoft.com");
+  if (url.protocol !== "https:" || !allowed || url.username || url.password) {
+    throw new Error("Only HTTPS streaming URLs issued by Microsoft OneDrive/SharePoint are accepted.");
+  }
+  return url.toString();
+}
+
+async function processJob(job, sourceUrl) {
+  const outputDir = path.join(hlsDir, job.id);
+  await mkdir(outputDir, { recursive: true });
+  job.status = "probing";
+  const probe = await run("ffprobe", [
+    "-v", "error", "-show_streams", "-show_format", "-of", "json", sourceUrl
+  ], 15 * 60 * 1000);
+  // ffprobe output is captured below by the JSON-output variant.
+  const probeJson = await new Promise((resolve, reject) => {
+    const child = spawn("ffprobe", ["-v","error","-show_streams","-show_format","-of","json",sourceUrl], { stdio:["ignore","pipe","pipe"] });
+    let out = "", err = "";
+    child.stdout.on("data", c => out += c.toString());
+    child.stderr.on("data", c => err = (err + c.toString()).slice(-8000));
+    child.on("error", reject);
+    child.on("close", code => code === 0 ? resolve(out) : reject(new Error(err || "Could not inspect this video.")));
+  });
+  const metadata = JSON.parse(probeJson);
+  const video = metadata.streams.find(s => s.codec_type === "video");
+  const audio = metadata.streams.filter(s => s.codec_type === "audio");
+  if (!video) throw new Error("The OneDrive file does not contain a video stream.");
+  if (!audio.length) throw new Error("No audio tracks were found in this video.");
+  if (audio.length > 8) throw new Error("This video has more than 8 audio tracks; this worker currently supports up to 8.");
+  const duration = Number(metadata.format?.duration || 0);
+  if (duration > 4 * 60 * 60) throw new Error("Videos longer than 4 hours are not supported by this worker yet.");
+  job.status = "processing";
+  job.progress = 5;
+  await run("ffmpeg", [
+    "-y","-hide_banner","-loglevel","error","-i",sourceUrl,
+    "-map","0:"+video.index,"-an","-c:v","libx264","-preset","veryfast","-crf","23",
+    "-pix_fmt","yuv420p","-force_key_frames","expr:gte(t,n_forced*6)",
+    "-f","hls","-hls_time","6","-hls_playlist_type","vod","-hls_flags","independent_segments",
+    "-hls_segment_filename",path.join(outputDir,"video_%05d.ts"),path.join(outputDir,"video.m3u8")
+  ]);
+  job.progress = 25;
+  const audioNames = [];
+  for (let i = 0; i < audio.length; i++) {
+    const stream = audio[i];
+    const language = (stream.tags?.language || "").toLowerCase();
+    const title = stream.tags?.title || (language && language !== "und" ? language.toUpperCase() : "Audio " + (i + 1));
+    audioNames.push({ index:i, title, language: language || "und" });
+    await run("ffmpeg", [
+      "-y","-hide_banner","-loglevel","error","-i",sourceUrl,
+      "-map","0:"+stream.index,"-vn","-c:a","aac","-b:a","160k","-ac","2",
+      "-f","hls","-hls_time","6","-hls_playlist_type","vod","-hls_flags","independent_segments",
+      "-hls_segment_filename",path.join(outputDir,"audio_"+i+"_%05d.ts"),
+      path.join(outputDir,"audio_"+i+".m3u8")
+    ]);
+    job.progress = 25 + Math.round(((i + 1) / audio.length) * 65);
+  }
+  const mediaLines = audioNames.map((track, i) => {
+    const language = track.language.replace(/[^a-z0-9-]/g, "") || "und";
+    const name = track.title.replace(/[",\r\n]/g, "").slice(0, 80);
+    return '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="' + name + '",LANGUAGE="' + language + '",DEFAULT=' + (i === 0 ? "YES" : "NO") + ',AUTOSELECT=' + (i === 0 ? "YES" : "NO") + ',URI="audio_' + i + '.m3u8"';
+  }).join("\n");
+  const master = "#EXTM3U\n#EXT-X-VERSION:3\n" + mediaLines +
+    '\n#EXT-X-STREAM-INF:BANDWIDTH=6500000,AVERAGE-BANDWIDTH=4500000,CODECS="avc1.64001f,mp4a.40.2",AUDIO="aud"\nvideo.m3u8\n';
+  await writeFile(path.join(outputDir,"master.m3u8"), master);
+  job.status = "ready";
+  job.progress = 100;
+  job.audioTracks = audioNames;
+  job.playlistUrl = "/hls/" + job.id + "/master.m3u8";
+  job.finishedAt = Date.now();
+  job.expiresAt = Date.now() + retentionMs;
+  // Keep only public status data; never return the temporary OneDrive URL.
+}
+
+app.get("/health", (_req,res) => res.json({ ok:true, service:"linkplay-media-worker" }));
+
+app.post("/api/jobs", async (req,res) => {
+  let sourceUrl;
+  try {
+    sourceUrl = validateSource(req.body?.sourceUrl);
+    const id = randomUUID();
+    const job = { id, status:"queued", progress:0, createdAt:Date.now(), audioTracks:[] };
+    jobs.set(id, job);
+    res.status(202).json({ id, status:job.status });
+    processJob(job, sourceUrl).catch(async error => {
+      job.status = "error";
+      job.error = String(error?.message || "Media processing failed").slice(0, 500);
+      job.finishedAt = Date.now();
+      await rm(path.join(hlsDir,id), { recursive:true, force:true }).catch(() => {});
+    });
+  } catch (error) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.get("/api/jobs/:id", (req,res) => {
+  const job = jobs.get(req.params.id);
+  if (!job) return res.status(404).json({ error:"Job not found. Processing jobs are held in memory; redeploy/restart may clear their status." });
+  res.json({
+    id:job.id, status:job.status, progress:job.progress, error:job.error || null,
+    playlistUrl:job.playlistUrl || null, audioTracks:job.audioTracks || [],
+    expiresAt:job.expiresAt || null,
+  });
+});
+
+setInterval(async () => {
+  const now = Date.now();
+  for (const [id, job] of jobs) {
+    if (job.expiresAt && job.expiresAt < now) {
+      jobs.delete(id);
+      await rm(path.join(hlsDir,id), { recursive:true, force:true }).catch(() => {});
+    }
+  }
+}, 30 * 60 * 1000).unref();
+
+await mkdir(hlsDir, { recursive:true });
+app.listen(port, () => console.log("LinkPlay media worker listening on " + port));
