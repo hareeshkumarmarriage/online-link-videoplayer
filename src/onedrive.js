@@ -75,6 +75,7 @@ export async function connectAndResolveOneDriveVideo(sharingUrl) {
     name: item.name || "OneDrive video",
     size: item.size || 0,
     downloadUrl,
+    accessToken: token,
     video: item.video || null,
   };
 }
