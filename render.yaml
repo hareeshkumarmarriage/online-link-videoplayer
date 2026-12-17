@@ -2,6 +2,7 @@ services:
   - type: web
     name: linkplay-media-worker
     runtime: docker
+    region: singapore
     dockerfilePath: ./media-worker/Dockerfile
     dockerContext: ./media-worker
     plan: starter
