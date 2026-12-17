@@ -24,8 +24,8 @@ Then redeploy the frontend. Do not add a client secret. The worker URL is public
 ## API
 
 - `GET /health`
-- `POST /api/jobs` JSON: `{"sourceUrl":"https://...temporary-Microsoft-download-url..."}`
+- `POST /api/jobs` with `Authorization: Bearer <Microsoft Graph access token>` and JSON: `{"sourceUrl":"https://...temporary-Microsoft-download-url..."}`. The worker validates the delegated token against Microsoft Graph before starting a job.
 - `GET /api/jobs/:id` returns `queued | probing | processing | ready | error`
 - When ready, `playlistUrl` is an HLS master manifest with separate audio playlists.
 
-The OneDrive download URL is temporary and is never returned by this service. Jobs and status are in memory, so restarting the worker loses job status; completed HLS output remains on disk until expiry cleanup. This first version supports up to 8 audio tracks and videos up to 4 hours. It transcodes to H.264/AAC and can take a while for large videos. The worker is intentionally limited to one concurrent transcode by default. Before public production use, add authenticated job creation, per-user quotas, monitoring, and durable job state; CORS and IP rate limits are not authentication.
+The OneDrive download URL is temporary and is never returned by this service. Jobs and status are in memory, so restarting the worker loses job status; completed HLS output remains on disk until expiry cleanup. This first version supports up to 8 audio tracks and videos up to 4 hours. It transcodes to H.264/AAC and can take a while for large videos. The worker is intentionally limited to one concurrent transcode by default. Job creation requires a valid Microsoft Graph delegated access token; completed HLS paths use unguessable job IDs and expire automatically. Before public production use, add per-user quotas, monitoring, and durable job state. CORS and IP rate limits are additional protections, not authentication.
