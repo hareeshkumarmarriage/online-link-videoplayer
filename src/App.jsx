@@ -155,7 +155,7 @@ export default function App() {
         if (workerConfigured) {
           setMessage("OneDrive connected. Preparing both audio tracks for LinkPlay…");
           try {
-            const prepared = await prepareOneDriveHls(file.downloadUrl, status => {
+            const prepared = await prepareOneDriveHls(file.downloadUrl, file.accessToken, status => {
               const phase = status.status === "probing" ? "Inspecting video and audio tracks" :
                 status.status === "processing" ? "Preparing video and audio streams" : "Waiting for media processor";
               setMessage(phase + "… " + (status.progress || 0) + "%");
