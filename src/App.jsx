@@ -11,7 +11,7 @@ function isOneDriveLink(value) {
   } catch { return false; }
 }
 
-function isHlsLink(value) {
+function isOneDriveEmbedUrl(value) {\n  try {\n    const url = new URL(value);\n    return /onedrive\\.live\\.com$/i.test(url.hostname) && url.pathname.toLowerCase().includes("embed");\n  } catch { return false; }\n}\n\nfunction isHlsLink(value) {
   return /\.m3u8(?:$|[?#])/i.test(value);
 }
 
@@ -28,7 +28,7 @@ export default function App() {
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || mode === "onedrive" || !source) return;
+    if (!video || mode === "onedrive-share" || mode === "onedrive-embed" || !source) return;
     let hls;
 
     const updateNativeTracks = () => {
@@ -152,7 +152,7 @@ export default function App() {
       <section className="player-section">
         <div className="player-heading">
           <div><span className="section-kicker">NOW PLAYING</span><h2>Your video</h2></div>
-          <span className="source-pill">{mode === "onedrive" ? "ONEDRIVE EMBED" : mode === "hls" ? "HLS STREAM" : "DIRECT VIDEO"}</span>
+          <span className="source-pill">{mode.startsWith("onedrive") ? (mode === "onedrive-embed" ? "ONEDRIVE EMBED" : "ONEDRIVE LINK") : mode === "hls" ? "HLS STREAM" : "DIRECT VIDEO"}</span>
         </div>
 
         <div className="player-frame">
@@ -188,9 +188,9 @@ export default function App() {
               aria-label="Select audio track"
               value={selectedTrack}
               onChange={(event) => changeAudioTrack(event.target.value)}
-              disabled={mode === "onedrive" || tracks.length === 0}
+              disabled={mode.startsWith("onedrive") || tracks.length === 0}
             >
-              <option value="-1">{mode === "onedrive" ? "Not available for embed" : tracks.length ? "Select track" : "No tracks detected"}</option>
+              <option value="-1">{mode.startsWith("onedrive") ? "Use OneDrive player" : tracks.length ? "Select track" : "No tracks detected"}</option>
               {tracks.map((track) => <option value={track.id} key={track.id}>{track.name}</option>)}
             </select>
           </div>
@@ -205,7 +205,7 @@ export default function App() {
         <div className="help-icon"><AudioLines size={20} /></div>
         <div>
           <h3>About audio track switching</h3>
-          <p>OneDrive plays inside its own secure embedded player, so this website cannot read or change its internal audio tracks. For selectable audio, use a direct HLS <code>.m3u8</code> link with alternate audio renditions, or a direct video file whose browser exposes multiple audio tracks.</p>
+          <p>Ordinary OneDrive share links may block iframe playback; use the Open in OneDrive action or paste a genuine OneDrive Embed URL. OneDrive audio tracks remain controlled by OneDrive. For selectable audio in this player, use a direct HLS <code>.m3u8</code> link with alternate audio renditions, or a direct video file whose browser exposes multiple audio tracks.</p>
         </div>
       </section>
 
