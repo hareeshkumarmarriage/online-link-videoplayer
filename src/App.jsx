@@ -2,26 +2,40 @@ import { useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
 import { Link2, Play, Radio, AudioLines, Info, ExternalLink } from "lucide-react";
 
-const STARTER_LINK = "https://1drv.ms/v/c/1D270B48FF4AB1D5/IQBaij_E7QJiSLh_4yC0l61-ASbdl2zyvbfuvgkY_MC-vNo?e=q5C3Px";
+const STARTER_LINK = "https://1drv.ms/v/c/1D270B48FF4AB1D5/IQRaij_E7QJiSLh_4yC0l61-AdBFdvDnLLPegk9WFb5gYdA";
+
+function getIframeSource(value) {
+  const match = value.match(/<iframe\\b[^>]*\\bsrc\\s*=\\s*["']([^"']+)["'][^>]*>/i);
+  if (!match) return null;
+  try {
+    const url = new URL(match[1].replace(/&amp;/g, "&"));
+    return ["http:", "https:"].includes(url.protocol) && isOneDriveHost(url.hostname) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function isOneDriveHost(host) {
+  const value = host.toLowerCase();
+  return value === "1drv.ms" || value.endsWith(".1drv.ms") ||
+    value === "onedrive.live.com" || value.endsWith(".onedrive.live.com") ||
+    value === "sharepoint.com" || value.endsWith(".sharepoint.com");
+}
 
 function isOneDriveLink(value) {
-  try {
-    const host = new URL(value).hostname.toLowerCase();
-    return host.includes("1drv.ms") || host.includes("onedrive.live.com") || host.includes("sharepoint.com");
-  } catch { return false; }
+  try { return isOneDriveHost(new URL(value).hostname); } catch { return false; }
 }
 
 function isOneDriveEmbedUrl(value) {
   try {
     const url = new URL(value);
-    return /(^|\.)onedrive\.live\.com$/i.test(url.hostname) && url.pathname.toLowerCase().includes("embed");
-  } catch {
-    return false;
-  }
+    return isOneDriveLink(value) &&
+      (url.pathname.toLowerCase().includes("embed") || url.searchParams.get("embed") === "1");
+  } catch { return false; }
 }
 
 function isHlsLink(value) {
-  return /\.m3u8(?:$|[?#])/i.test(value);
+  return /\\.m3u8(?:$|[?#])/i.test(value);
 }
 
 export default function App() {
@@ -37,15 +51,14 @@ export default function App() {
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || mode === "onedrive-share" || mode === "onedrive-embed" || !source) return;
+    if (!video || mode.startsWith("onedrive") || !source) return;
     let hls;
 
     const updateNativeTracks = () => {
       const nativeTracks = video.audioTracks;
       if (!nativeTracks || !nativeTracks.length) return;
       const list = Array.from(nativeTracks).map((track, index) => ({
-        id: String(index),
-        name: track.label || track.language || `Audio ${index + 1}`,
+        id: String(index), name: track.label || track.language || `Audio ${index + 1}`,
       }));
       setTracks(list);
       setSelectedTrack("0");
@@ -59,8 +72,7 @@ export default function App() {
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         const list = hls.audioTracks.map((track, index) => ({
-          id: String(index),
-          name: track.name || track.lang || `Audio ${index + 1}`,
+          id: String(index), name: track.name || track.lang || `Audio ${index + 1}`,
         }));
         setTracks(list);
         setSelectedTrack(hls.audioTrack >= 0 ? String(hls.audioTrack) : "0");
@@ -92,11 +104,13 @@ export default function App() {
   function loadVideo(event) {
     event?.preventDefault();
     const value = input.trim();
+    const iframeSource = getIframeSource(value);
+    const candidate = iframeSource || value;
     try {
-      const parsed = new URL(value);
+      const parsed = new URL(candidate);
       if (!["http:", "https:"].includes(parsed.protocol)) throw new Error();
     } catch {
-      setMessage("Enter a valid public http or https video link.");
+      setMessage("Paste a valid http/https video URL or the complete OneDrive iframe embed code.");
       return;
     }
 
@@ -104,12 +118,18 @@ export default function App() {
     setSelectedTrack("-1");
     setMessage("");
     setIsLoading(false);
-    if (isOneDriveLink(value)) {
-      setMode(isOneDriveEmbedUrl(value) ? "onedrive-embed" : "onedrive-share");
-      setSource(value);
+
+    if (iframeSource) {
+      setMode("onedrive-embed");
+      setSource(iframeSource);
+    } else if (isOneDriveLink(candidate)) {
+      // Try the share URL in an iframe. Some OneDrive links permit this; others
+      // block framing and require a provider-generated Embed URL/code instead.
+      setMode(isOneDriveEmbedUrl(candidate) ? "onedrive-embed" : "onedrive-share");
+      setSource(candidate);
     } else {
-      setMode(isHlsLink(value) ? "hls" : "direct");
-      setSource(value);
+      setMode(isHlsLink(candidate) ? "hls" : "direct");
+      setSource(candidate);
     }
   }
 
@@ -123,6 +143,8 @@ export default function App() {
       for (let i = 0; i < nativeTracks.length; i++) nativeTracks[i].enabled = i === index;
     }
   }
+
+  const isOneDrive = mode.startsWith("onedrive");
 
   return (
     <main className="page-shell">
@@ -143,10 +165,10 @@ export default function App() {
           <div className="link-input-wrap">
             <Link2 size={19} />
             <input
-              aria-label="Video URL"
+              aria-label="Video URL or OneDrive embed code"
               value={input}
               onChange={(event) => setInput(event.target.value)}
-              placeholder="Paste OneDrive, HLS or direct video URL"
+              placeholder="Paste OneDrive link, iframe code, HLS or MP4 URL"
               spellCheck="false"
             />
           </div>
@@ -154,31 +176,25 @@ export default function App() {
         </form>
 
         <div className="supported">
-          <span>Works with</span><b>OneDrive links</b><i /> <b>HLS (.m3u8)</b><i /> <b>MP4 / WebM</b>
+          <span>Works with</span><b>OneDrive links / embed code</b><i /> <b>HLS (.m3u8)</b><i /> <b>MP4 / WebM</b>
         </div>
       </section>
 
       <section className="player-section">
         <div className="player-heading">
           <div><span className="section-kicker">NOW PLAYING</span><h2>Your video</h2></div>
-          <span className="source-pill">{mode.startsWith("onedrive") ? (mode === "onedrive-embed" ? "ONEDRIVE EMBED" : "ONEDRIVE LINK") : mode === "hls" ? "HLS STREAM" : "DIRECT VIDEO"}</span>
+          <span className="source-pill">{isOneDrive ? (mode === "onedrive-embed" ? "ONEDRIVE EMBED" : "ONEDRIVE LINK · EMBED ATTEMPT") : mode === "hls" ? "HLS STREAM" : "DIRECT VIDEO"}</span>
         </div>
 
         <div className="player-frame">
-          {mode === "onedrive-share" ? (
-            <div className="embed-fallback">
-              <div className="fallback-symbol"><ExternalLink size={25} /></div>
-              <h3>Open this video in OneDrive</h3>
-              <p>OneDrive sharing links usually cannot play inside another website. Open the video directly, or paste a genuine Embed URL from OneDrive.</p>
-              <a className="open-onedrive" href={source} target="_blank" rel="noreferrer">Open in OneDrive <ExternalLink size={14} /></a>
-            </div>
-          ) : mode === "onedrive-embed" ? (
+          {isOneDrive ? (
             <iframe
               key={source}
               src={source}
-              title="OneDrive embedded video"
-              allow="autoplay; fullscreen; picture-in-picture"
+              title="OneDrive video player"
+              allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
               allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
             />
           ) : (
             <video
@@ -192,7 +208,7 @@ export default function App() {
               onError={() => { setIsLoading(false); setMessage("Could not play this video. Make sure the URL points to a media file or HLS manifest and permits cross-origin playback."); }}
             />
           )}
-          {mode !== "onedrive" && isLoading && <div className="loading-overlay">Loading video…</div>}
+          {isLoading && <div className="loading-overlay">Loading video…</div>}
         </div>
 
         <div className="player-tools">
@@ -203,9 +219,9 @@ export default function App() {
               aria-label="Select audio track"
               value={selectedTrack}
               onChange={(event) => changeAudioTrack(event.target.value)}
-              disabled={mode.startsWith("onedrive") || tracks.length === 0}
+              disabled={isOneDrive || tracks.length === 0}
             >
-              <option value="-1">{mode.startsWith("onedrive") ? "Use OneDrive player" : tracks.length ? "Select track" : "No tracks detected"}</option>
+              <option value="-1">{isOneDrive ? "Use OneDrive player" : tracks.length ? "Select track" : "No tracks detected"}</option>
               {tracks.map((track) => <option value={track.id} key={track.id}>{track.name}</option>)}
             </select>
           </div>
@@ -213,14 +229,20 @@ export default function App() {
             <a href={source} target="_blank" rel="noreferrer">Open source <ExternalLink size={14} /></a>
           </div>
         </div>
+        {isOneDrive && (
+          <div className="notice">
+            <Info size={16} />
+            <span>If the player area is blank or says it refused to connect, OneDrive is blocking this share link from being embedded. In OneDrive, use <b>Embed</b> (if available) and paste the complete iframe code here. The player will extract its safe OneDrive URL automatically.</span>
+          </div>
+        )}
         {message && <div className="notice"><Info size={16} /><span>{message}</span></div>}
       </section>
 
       <section className="help-card">
         <div className="help-icon"><AudioLines size={20} /></div>
         <div>
-          <h3>About audio track switching</h3>
-          <p>Ordinary OneDrive share links may block iframe playback; use the Open in OneDrive action or paste a genuine OneDrive Embed URL. OneDrive audio tracks remain controlled by OneDrive. For selectable audio in this player, use a direct HLS <code>.m3u8</code> link with alternate audio renditions, or a direct video file whose browser exposes multiple audio tracks.</p>
+          <h3>About OneDrive and audio tracks</h3>
+          <p>LinkPlay now tries to show OneDrive share links in the player and accepts the complete iframe embed code generated by OneDrive. Microsoft may block ordinary share links from being framed on external websites, so a provider-generated embed URL is the reliable option where your account offers it. OneDrive's internal audio controls remain inside OneDrive and cannot be controlled by this website. For selectable audio in LinkPlay, use an HLS <code>.m3u8</code> link with alternate audio renditions.</p>
         </div>
       </section>
 
