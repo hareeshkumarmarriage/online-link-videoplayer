@@ -11,7 +11,16 @@ function isOneDriveLink(value) {
   } catch { return false; }
 }
 
-function isOneDriveEmbedUrl(value) {\n  try {\n    const url = new URL(value);\n    return /onedrive\\.live\\.com$/i.test(url.hostname) && url.pathname.toLowerCase().includes("embed");\n  } catch { return false; }\n}\n\nfunction isHlsLink(value) {
+function isOneDriveEmbedUrl(value) {
+  try {
+    const url = new URL(value);
+    return /(^|\.)onedrive\.live\.com$/i.test(url.hostname) && url.pathname.toLowerCase().includes("embed");
+  } catch {
+    return false;
+  }
+}
+
+function isHlsLink(value) {
   return /\.m3u8(?:$|[?#])/i.test(value);
 }
 
@@ -96,7 +105,7 @@ export default function App() {
     setMessage("");
     setIsLoading(false);
     if (isOneDriveLink(value)) {
-      setMode("onedrive");
+      setMode(isOneDriveEmbedUrl(value) ? "onedrive-embed" : "onedrive-share");
       setSource(value);
     } else {
       setMode(isHlsLink(value) ? "hls" : "direct");
@@ -156,14 +165,20 @@ export default function App() {
         </div>
 
         <div className="player-frame">
-          {mode === "onedrive" ? (
+          {mode === "onedrive-share" ? (
+            <div className="embed-fallback">
+              <div className="fallback-symbol"><ExternalLink size={25} /></div>
+              <h3>Open this video in OneDrive</h3>
+              <p>OneDrive sharing links usually cannot play inside another website. Open the video directly, or paste a genuine Embed URL from OneDrive.</p>
+              <a className="open-onedrive" href={source} target="_blank" rel="noreferrer">Open in OneDrive <ExternalLink size={14} /></a>
+            </div>
+          ) : mode === "onedrive-embed" ? (
             <iframe
               key={source}
               src={source}
-              title="OneDrive video player"
+              title="OneDrive embedded video"
               allow="autoplay; fullscreen; picture-in-picture"
               allowFullScreen
-              referrerPolicy="no-referrer"
             />
           ) : (
             <video
