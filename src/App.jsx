@@ -5,7 +5,7 @@ import { Link2, Play, Radio, AudioLines, Info, ExternalLink } from "lucide-react
 const STARTER_LINK = "https://1drv.ms/v/c/1D270B48FF4AB1D5/IQRaij_E7QJiSLh_4yC0l61-AdBFdvDnLLPegk9WFb5gYdA";
 
 function getIframeSource(value) {
-  const match = value.match(/<iframe\\b[^>]*\\bsrc\\s*=\\s*["']([^"']+)["'][^>]*>/i);
+  const match = value.match(/<iframe\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/i);
   if (!match) return null;
   try {
     const url = new URL(match[1].replace(/&amp;/g, "&"));
@@ -35,7 +35,7 @@ function isOneDriveEmbedUrl(value) {
 }
 
 function isHlsLink(value) {
-  return /\\.m3u8(?:$|[?#])/i.test(value);
+  return /\.m3u8(?:$|[?#])/i.test(value);
 }
 
 export default function App() {
