@@ -14,6 +14,8 @@ const port = Number(process.env.PORT || 8080);
 const dataDir = process.env.DATA_DIR || "/data";
 const hlsDir = path.join(dataDir, "hls");
 const jobs = new Map();
+let activeJobs = 0;
+const maxConcurrentJobs = Number(process.env.MAX_CONCURRENT_JOBS || 1);
 const allowedOrigins = (process.env.ALLOWED_ORIGINS || "").split(",").map(x => x.trim()).filter(Boolean);
 const maxBytes = Number(process.env.MAX_SOURCE_BYTES || 20 * 1024 * 1024 * 1024);
 const retentionMs = Number(process.env.RETENTION_HOURS || 24) * 60 * 60 * 1000;
@@ -172,17 +174,19 @@ app.get("/health", (_req,res) => res.json({ ok:true, service:"linkplay-media-wor
 app.post("/api/jobs", async (req,res) => {
   let sourceUrl;
   try {
+    if (activeJobs >= maxConcurrentJobs) return res.status(429).json({ error:"The media worker is busy processing another video. Please wait and try again." });
     sourceUrl = validateSource(req.body?.sourceUrl);
     const id = randomUUID();
     const job = { id, status:"queued", progress:0, createdAt:Date.now(), audioTracks:[] };
     jobs.set(id, job);
     res.status(202).json({ id, status:job.status });
+    activeJobs++;
     processJob(job, sourceUrl).catch(async error => {
       job.status = "error";
       job.error = String(error?.message || "Media processing failed").slice(0, 500);
       job.finishedAt = Date.now();
       await rm(path.join(hlsDir,id), { recursive:true, force:true }).catch(() => {});
-    });
+    }).finally(() => { activeJobs = Math.max(0, activeJobs - 1); });
   } catch (error) {
     res.status(400).json({ error: error.message });
   }
