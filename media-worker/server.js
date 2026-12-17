@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { mkdir, writeFile, rm, stat } from "node:fs/promises";
+import { mkdir, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 
 const app = express();
@@ -57,8 +57,7 @@ function validateSource(raw) {
   const allowed = host === "1drv.ms" || host.endsWith(".1drv.ms") ||
     host === "1drv.com" || host.endsWith(".1drv.com") ||
     host === "onedrive.live.com" || host.endsWith(".onedrive.live.com") ||
-    host === "sharepoint.com" || host.endsWith(".sharepoint.com") ||
-    false;
+    host === "sharepoint.com" || host.endsWith(".sharepoint.com");
   if (url.protocol !== "https:" || !allowed || url.username || url.password) {
     throw new Error("Only HTTPS streaming URLs issued by Microsoft OneDrive/SharePoint are accepted.");
   }
@@ -142,7 +141,7 @@ async function processJob(job, sourceUrl) {
     const title = stream.tags?.title || (language && language !== "und" ? language.toUpperCase() : "Audio " + (i + 1));
     audioNames.push({ index:i, title, language: language || "und" });
     await run("ffmpeg", [
-      "-y","-hide_banner","-loglevel","error","-i",sourceUrl,
+      "-y","-hide_banner","-loglevel","error","-i",sourcePath,
       "-map","0:"+stream.index,"-vn","-c:a","aac","-b:a","160k","-ac","2",
       "-f","hls","-hls_time","6","-hls_playlist_type","vod","-hls_flags","independent_segments",
       "-hls_segment_filename",path.join(outputDir,"audio_"+i+"_%05d.ts"),
@@ -156,7 +155,7 @@ async function processJob(job, sourceUrl) {
     return '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="' + name + '",LANGUAGE="' + language + '",DEFAULT=' + (i === 0 ? "YES" : "NO") + ',AUTOSELECT=' + (i === 0 ? "YES" : "NO") + ',URI="audio_' + i + '.m3u8"';
   }).join("\n");
   const master = "#EXTM3U\n#EXT-X-VERSION:3\n" + mediaLines +
-    '\n#EXT-X-STREAM-INF:BANDWIDTH=6500000,AVERAGE-BANDWIDTH=4500000,CODECS="avc1.64001f,mp4a.40.2",AUDIO="aud"\nvideo.m3u8\n';
+    '\n#EXT-X-STREAM-INF:BANDWIDTH=6500000,AVERAGE-BANDWIDTH=4500000,AUDIO="aud"\nvideo.m3u8\n';
   await writeFile(path.join(outputDir,"master.m3u8"), master);
   await rm(sourcePath, { force:true });
   job.status = "ready";
