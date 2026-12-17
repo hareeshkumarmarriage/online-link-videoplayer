@@ -1,41 +1,43 @@
 import { useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
-import { Link2, Play, Radio, AudioLines, Info, ExternalLink } from "lucide-react";
+import {
+  Link2, Play, Pause, Radio, AudioLines, Info, ExternalLink,
+  Volume2, VolumeX, Maximize, Minimize, PictureInPicture2,
+  SkipBack, SkipForward, Gauge, Film
+} from "lucide-react";
 
 const STARTER_LINK = "https://1drv.ms/v/c/1D270B48FF4AB1D5/IQRaij_E7QJiSLh_4yC0l61-AdBFdvDnLLPegk9WFb5gYdA";
 
 function getIframeSource(value) {
-  const match = value.match(/<iframe\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/i);
+  const match = value.match(/<iframe\\b[^>]*\\bsrc\\s*=\\s*["']([^"']+)["'][^>]*>/i);
   if (!match) return null;
   try {
     const url = new URL(match[1].replace(/&amp;/g, "&"));
     return ["http:", "https:"].includes(url.protocol) && isOneDriveHost(url.hostname) ? url.href : null;
-  } catch {
-    return null;
-  }
+  } catch { return null; }
 }
-
 function isOneDriveHost(host) {
   const value = host.toLowerCase();
   return value === "1drv.ms" || value.endsWith(".1drv.ms") ||
     value === "onedrive.live.com" || value.endsWith(".onedrive.live.com") ||
     value === "sharepoint.com" || value.endsWith(".sharepoint.com");
 }
-
 function isOneDriveLink(value) {
   try { return isOneDriveHost(new URL(value).hostname); } catch { return false; }
 }
-
 function isOneDriveEmbedUrl(value) {
   try {
     const url = new URL(value);
-    return isOneDriveLink(value) &&
-      (url.pathname.toLowerCase().includes("embed") || url.searchParams.get("embed") === "1");
+    return isOneDriveLink(value) && (url.pathname.toLowerCase().includes("embed") || url.searchParams.get("embed") === "1");
   } catch { return false; }
 }
-
-function isHlsLink(value) {
-  return /\.m3u8(?:$|[?#])/i.test(value);
+function isHlsLink(value) { return /\\.m3u8(?:$|[?#])/i.test(value); }
+function formatTime(value) {
+  if (!Number.isFinite(value)) return "0:00";
+  const mins = Math.floor(value / 60);
+  const secs = Math.floor(value % 60).toString().padStart(2, "0");
+  const hours = Math.floor(mins / 60);
+  return hours ? `${hours}:${(mins % 60).toString().padStart(2, "0")}:${secs}` : `${mins}:${secs}`;
 }
 
 export default function App() {
@@ -46,25 +48,29 @@ export default function App() {
   const [selectedTrack, setSelectedTrack] = useState("-1");
   const [message, setMessage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [speed, setSpeed] = useState("1");
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
+  const frameRef = useRef(null);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video || mode.startsWith("onedrive") || !source) return;
     let hls;
-
-    const updateNativeTracks = () => {
+    const syncNativeTracks = () => {
       const nativeTracks = video.audioTracks;
       if (!nativeTracks || !nativeTracks.length) return;
       const list = Array.from(nativeTracks).map((track, index) => ({
         id: String(index), name: track.label || track.language || `Audio ${index + 1}`,
       }));
       setTracks(list);
-      setSelectedTrack("0");
-      setMessage("Audio tracks detected by your browser.");
+      setSelectedTrack(String(Math.max(0, Array.from(nativeTracks).findIndex(t => t.enabled))));
     };
-
     if (isHlsLink(source) && Hls.isSupported()) {
       hls = new Hls({ enableWorker: true });
       hlsRef.current = hls;
@@ -75,30 +81,44 @@ export default function App() {
           id: String(index), name: track.name || track.lang || `Audio ${index + 1}`,
         }));
         setTracks(list);
-        setSelectedTrack(hls.audioTrack >= 0 ? String(hls.audioTrack) : "0");
-        setMessage(list.length ? "Choose an audio language from the selector." : "This stream has no alternate audio tracks.");
+        setSelectedTrack(hls.audioTrack >= 0 ? String(hls.audioTrack) : (list.length ? "0" : "-1"));
+        setMessage(list.length ? "Multiple audio tracks detected. Choose one below." : "This stream does not contain alternate audio tracks.");
       });
       hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (data.fatal) setMessage("The HLS stream could not be loaded. Check that the URL is public and allows playback from this website (CORS).");
+        if (data.fatal) setMessage("The HLS stream could not be loaded. Check the URL, access permissions and CORS settings.");
       });
     } else {
       video.src = source;
       video.load();
-      video.addEventListener("loadedmetadata", updateNativeTracks);
-      const timer = window.setTimeout(updateNativeTracks, 1200);
+      video.addEventListener("loadedmetadata", syncNativeTracks);
+      const timer = window.setTimeout(syncNativeTracks, 1000);
       return () => {
         window.clearTimeout(timer);
-        video.removeEventListener("loadedmetadata", updateNativeTracks);
+        video.removeEventListener("loadedmetadata", syncNativeTracks);
         video.removeAttribute("src");
         video.load();
       };
     }
-
     return () => {
       if (hls) hls.destroy();
       hlsRef.current = null;
       setTracks([]);
     };
+  }, [source, mode]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || mode.startsWith("onedrive")) return;
+    const update = () => {
+      setCurrentTime(video.currentTime || 0);
+      setDuration(Number.isFinite(video.duration) ? video.duration : 0);
+      setPlaying(!video.paused);
+      setVolume(video.volume);
+      setMuted(video.muted);
+    };
+    ["timeupdate", "loadedmetadata", "durationchange", "play", "pause", "volumechange", "ended"].forEach(e => video.addEventListener(e, update));
+    update();
+    return () => ["timeupdate", "loadedmetadata", "durationchange", "play", "pause", "volumechange", "ended"].forEach(e => video.removeEventListener(e, update));
   }, [source, mode]);
 
   function loadVideo(event) {
@@ -113,38 +133,59 @@ export default function App() {
       setMessage("Paste a valid http/https video URL or the complete OneDrive iframe embed code.");
       return;
     }
-
-    setTracks([]);
-    setSelectedTrack("-1");
-    setMessage("");
-    setIsLoading(false);
-
-    if (iframeSource) {
-      setMode("onedrive-embed");
-      setSource(iframeSource);
-    } else if (isOneDriveLink(candidate)) {
-      // Try the share URL in an iframe. Some OneDrive links permit this; others
-      // block framing and require a provider-generated Embed URL/code instead.
+    setTracks([]); setSelectedTrack("-1"); setMessage(""); setIsLoading(false);
+    setCurrentTime(0); setDuration(0); setPlaying(false);
+    if (iframeSource) { setMode("onedrive-embed"); setSource(iframeSource); }
+    else if (isOneDriveLink(candidate)) {
       setMode(isOneDriveEmbedUrl(candidate) ? "onedrive-embed" : "onedrive-share");
       setSource(candidate);
-    } else {
-      setMode(isHlsLink(candidate) ? "hls" : "direct");
-      setSource(candidate);
-    }
+    } else { setMode(isHlsLink(candidate) ? "hls" : "direct"); setSource(candidate); }
   }
-
   function changeAudioTrack(value) {
     setSelectedTrack(value);
     const index = Number(value);
-    if (mode === "hls" && hlsRef.current && index >= 0) {
-      hlsRef.current.audioTrack = index;
-    } else if (videoRef.current?.audioTracks && index >= 0) {
+    if (mode === "hls" && hlsRef.current && index >= 0) hlsRef.current.audioTrack = index;
+    else if (videoRef.current?.audioTracks && index >= 0) {
       const nativeTracks = videoRef.current.audioTracks;
       for (let i = 0; i < nativeTracks.length; i++) nativeTracks[i].enabled = i === index;
     }
   }
+  function togglePlay() {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) video.play().catch(() => setMessage("Playback could not start. Try pressing play on the video."));
+    else video.pause();
+  }
+  function seek(value) { if (videoRef.current) videoRef.current.currentTime = Number(value); }
+  function setPlayerVolume(value) {
+    if (!videoRef.current) return;
+    videoRef.current.volume = Number(value);
+    videoRef.current.muted = Number(value) === 0;
+  }
+  function toggleMute() {
+    if (!videoRef.current) return;
+    videoRef.current.muted = !videoRef.current.muted;
+  }
+  function changeSpeed(value) {
+    setSpeed(value);
+    if (videoRef.current) videoRef.current.playbackRate = Number(value);
+  }
+  async function toggleFullscreen() {
+    if (!frameRef.current) return;
+    if (!document.fullscreenElement) await frameRef.current.requestFullscreen?.();
+    else await document.exitFullscreen?.();
+  }
+  async function togglePip() {
+    const video = videoRef.current;
+    if (!video || !document.pictureInPictureEnabled) return;
+    try {
+      if (document.pictureInPictureElement) await document.exitPictureInPicture();
+      else await video.requestPictureInPicture();
+    } catch { setMessage("Picture-in-picture is not available for this source or browser."); }
+  }
 
   const isOneDrive = mode.startsWith("onedrive");
+  const progress = duration ? (currentTime / duration) * 100 : 0;
 
   return (
     <main className="page-shell">
@@ -159,93 +200,83 @@ export default function App() {
       <section className="hero">
         <div className="eyebrow"><Radio size={14} /> YOUR VIDEOS, ONE PLAYER</div>
         <h1>Watch from a <span>link.</span></h1>
-        <p className="subtitle">Paste a shared video URL and play it in a clean, distraction-free space.</p>
-
+        <p className="subtitle">Your video, your controls. Paste a link and enjoy.</p>
         <form className="link-form" onSubmit={loadVideo}>
           <div className="link-input-wrap">
             <Link2 size={19} />
-            <input
-              aria-label="Video URL or OneDrive embed code"
-              value={input}
-              onChange={(event) => setInput(event.target.value)}
-              placeholder="Paste OneDrive link, iframe code, HLS or MP4 URL"
-              spellCheck="false"
-            />
+            <input aria-label="Video URL or OneDrive embed code" value={input}
+              onChange={event => setInput(event.target.value)}
+              placeholder="Paste OneDrive, HLS or MP4 video link" spellCheck="false" />
           </div>
           <button className="load-button" type="submit"><Play size={16} fill="currentColor" /> Load video</button>
         </form>
-
-        <div className="supported">
-          <span>Works with</span><b>OneDrive links / embed code</b><i /> <b>HLS (.m3u8)</b><i /> <b>MP4 / WebM</b>
-        </div>
+        <div className="supported"><span>SUPPORTED</span><b>OneDrive</b><i /><b>HLS audio tracks</b><i /><b>MP4 / WebM</b></div>
       </section>
 
       <section className="player-section">
         <div className="player-heading">
           <div><span className="section-kicker">NOW PLAYING</span><h2>Your video</h2></div>
-          <span className="source-pill">{isOneDrive ? (mode === "onedrive-embed" ? "ONEDRIVE EMBED" : "ONEDRIVE LINK · EMBED ATTEMPT") : mode === "hls" ? "HLS STREAM" : "DIRECT VIDEO"}</span>
+          <span className="source-pill"><span className="pill-dot" />{isOneDrive ? "ONEDRIVE PLAYER" : mode === "hls" ? "HLS STREAM" : "DIRECT VIDEO"}</span>
         </div>
-
-        <div className="player-frame">
+        <div className={`player-frame ${isOneDrive ? "provider-frame" : ""}`} ref={frameRef}>
           {isOneDrive ? (
-            <iframe
-              key={source}
-              src={source}
-              title="OneDrive video player"
-              allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
-              allowFullScreen
-              referrerPolicy="strict-origin-when-cross-origin"
-            />
+            <iframe key={source} src={source} title="OneDrive video player"
+              allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin" />
           ) : (
-            <video
-              key={source}
-              ref={videoRef}
-              controls
-              playsInline
-              preload="metadata"
-              onLoadStart={() => setIsLoading(true)}
-              onCanPlay={() => setIsLoading(false)}
-              onError={() => { setIsLoading(false); setMessage("Could not play this video. Make sure the URL points to a media file or HLS manifest and permits cross-origin playback."); }}
-            />
+            <>
+              <video key={source} ref={videoRef} playsInline preload="metadata"
+                onLoadStart={() => setIsLoading(true)} onCanPlay={() => setIsLoading(false)}
+                onError={() => { setIsLoading(false); setMessage("Could not play this video. Check that the URL is a direct media file or HLS manifest and allows playback from this website."); }} />
+              {isLoading && <div className="loading-overlay"><span className="spinner" /> Preparing your video…</div>}
+              <div className="video-controls">
+                <div className="seek-row">
+                  <span>{formatTime(currentTime)}</span>
+                  <input aria-label="Seek video" type="range" min="0" max={duration || 0} step="0.1" value={Math.min(currentTime, duration || 0)}
+                    onChange={e => seek(e.target.value)} style={{ "--progress": `${progress}%` }} />
+                  <span>{formatTime(duration)}</span>
+                </div>
+                <div className="control-row">
+                  <div className="control-group">
+                    <button className="icon-button primary-play" onClick={togglePlay} aria-label={playing ? "Pause" : "Play"}>{playing ? <Pause size={19} fill="currentColor" /> : <Play size={19} fill="currentColor" />}</button>
+                    <button className="icon-button" onClick={() => seek(Math.max(0, currentTime - 10))} aria-label="Back 10 seconds"><SkipBack size={18} /></button>
+                    <button className="icon-button" onClick={() => seek(Math.min(duration, currentTime + 10))} aria-label="Forward 10 seconds"><SkipForward size={18} /></button>
+                    <div className="volume-control">
+                      <button className="icon-button" onClick={toggleMute} aria-label={muted ? "Unmute" : "Mute"}>{muted || volume === 0 ? <VolumeX size={18} /> : <Volume2 size={18} />}</button>
+                      <input aria-label="Volume" type="range" min="0" max="1" step="0.05" value={muted ? 0 : volume} onChange={e => setPlayerVolume(e.target.value)} />
+                    </div>
+                  </div>
+                  <div className="control-group right-controls">
+                    <label className="speed-control"><Gauge size={15} /><select aria-label="Playback speed" value={speed} onChange={e => changeSpeed(e.target.value)}><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option></select></label>
+                    <button className="icon-button" onClick={togglePip} aria-label="Picture in picture"><PictureInPicture2 size={18} /></button>
+                    <button className="icon-button" onClick={toggleFullscreen} aria-label="Fullscreen"><Maximize size={18} /></button>
+                  </div>
+                </div>
+              </div>
+            </>
           )}
-          {isLoading && <div className="loading-overlay">Loading video…</div>}
         </div>
 
         <div className="player-tools">
           <div className="audio-control">
             <span className="audio-icon"><AudioLines size={18} /></span>
-            <div className="audio-label"><b>Audio track</b><small>{tracks.length ? `${tracks.length} track${tracks.length === 1 ? "" : "s"} available` : "Track switching depends on the video source"}</small></div>
-            <select
-              aria-label="Select audio track"
-              value={selectedTrack}
-              onChange={(event) => changeAudioTrack(event.target.value)}
-              disabled={isOneDrive || tracks.length === 0}
-            >
-              <option value="-1">{isOneDrive ? "Use OneDrive player" : tracks.length ? "Select track" : "No tracks detected"}</option>
-              {tracks.map((track) => <option value={track.id} key={track.id}>{track.name}</option>)}
+            <div className="audio-label"><b>Audio language</b><small>{isOneDrive ? "Managed by OneDrive" : tracks.length ? `${tracks.length} audio tracks found` : "No alternate tracks detected"}</small></div>
+            <select aria-label="Select audio track" value={selectedTrack} onChange={e => changeAudioTrack(e.target.value)}
+              disabled={isOneDrive || tracks.length === 0}>
+              <option value="-1">{isOneDrive ? "OneDrive controls" : tracks.length ? "Choose track" : "No alternate tracks"}</option>
+              {tracks.map(track => <option value={track.id} key={track.id}>{track.name}</option>)}
             </select>
           </div>
-          <div className="source-link">
-            <a href={source} target="_blank" rel="noreferrer">Open source <ExternalLink size={14} /></a>
-          </div>
+          <div className="source-link"><a href={source} target="_blank" rel="noreferrer">Open source <ExternalLink size={14} /></a></div>
         </div>
-        {isOneDrive && (
-          <div className="notice">
-            <Info size={16} />
-            <span>If the player area is blank or says it refused to connect, OneDrive is blocking this share link from being embedded. In OneDrive, use <b>Embed</b> (if available) and paste the complete iframe code here. The player will extract its safe OneDrive URL automatically.</span>
-          </div>
-        )}
+        {isOneDrive && <div className="notice"><Info size={16} /><span><b>OneDrive audio limitation:</b> this video is playing inside Microsoft's embedded player. Its audio-track menu, if provided by Microsoft for this file, must be used inside that player. A website cannot add its own audio selector to an embedded cross-origin player. For LinkPlay's own audio selector, the source must provide an HLS stream with alternate audio tracks or a direct video format/browser that exposes them.</span></div>}
         {message && <div className="notice"><Info size={16} /><span>{message}</span></div>}
       </section>
 
       <section className="help-card">
-        <div className="help-icon"><AudioLines size={20} /></div>
-        <div>
-          <h3>About OneDrive and audio tracks</h3>
-          <p>LinkPlay now tries to show OneDrive share links in the player and accepts the complete iframe embed code generated by OneDrive. Microsoft may block ordinary share links from being framed on external websites, so a provider-generated embed URL is the reliable option where your account offers it. OneDrive's internal audio controls remain inside OneDrive and cannot be controlled by this website. For selectable audio in LinkPlay, use an HLS <code>.m3u8</code> link with alternate audio renditions.</p>
-        </div>
+        <div className="help-icon"><Film size={20} /></div>
+        <div><h3>A better way to watch</h3><p>Use the custom controls for seeking, volume, playback speed, picture-in-picture and fullscreen. HLS streams can also expose selectable audio languages. OneDrive embeds use Microsoft's own playback controls because their internal player cannot be controlled by an external website.</p></div>
       </section>
-
       <footer><span>LINKPLAY</span><span>Simple video playback from your links.</span></footer>
     </main>
   );
