@@ -55,7 +55,7 @@ function validateSource(raw) {
     host === "1drv.com" || host.endsWith(".1drv.com") ||
     host === "onedrive.live.com" || host.endsWith(".onedrive.live.com") ||
     host === "sharepoint.com" || host.endsWith(".sharepoint.com") ||
-    host === "microsoft.com" || host.endsWith(".microsoft.com");
+    false;
   if (url.protocol !== "https:" || !allowed || url.username || url.password) {
     throw new Error("Only HTTPS streaming URLs issued by Microsoft OneDrive/SharePoint are accepted.");
   }
@@ -66,10 +66,6 @@ async function processJob(job, sourceUrl) {
   const outputDir = path.join(hlsDir, job.id);
   await mkdir(outputDir, { recursive: true });
   job.status = "probing";
-  const probe = await run("ffprobe", [
-    "-v", "error", "-show_streams", "-show_format", "-of", "json", sourceUrl
-  ], 15 * 60 * 1000);
-  // ffprobe output is captured below by the JSON-output variant.
   const probeJson = await new Promise((resolve, reject) => {
     const child = spawn("ffprobe", ["-v","error","-show_streams","-show_format","-of","json",sourceUrl], { stdio:["ignore","pipe","pipe"] });
     let out = "", err = "";
@@ -79,6 +75,8 @@ async function processJob(job, sourceUrl) {
     child.on("close", code => code === 0 ? resolve(out) : reject(new Error(err || "Could not inspect this video.")));
   });
   const metadata = JSON.parse(probeJson);
+  const sourceSize = Number(metadata.format?.size || 0);
+  if (sourceSize && sourceSize > maxBytes) throw new Error("This video exceeds the configured worker source-size limit.");
   const video = metadata.streams.find(s => s.codec_type === "video");
   const audio = metadata.streams.filter(s => s.codec_type === "audio");
   if (!video) throw new Error("The OneDrive file does not contain a video stream.");
