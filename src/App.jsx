@@ -27,7 +27,7 @@ function isHlsLink(value) {
 export default function App() {
   const [input, setInput] = useState(STARTER_LINK);
   const [source, setSource] = useState(STARTER_LINK);
-  const [mode, setMode] = useState("onedrive");
+  const [mode, setMode] = useState("onedrive-share");
   const [tracks, setTracks] = useState([]);
   const [selectedTrack, setSelectedTrack] = useState("-1");
   const [message, setMessage] = useState("");
