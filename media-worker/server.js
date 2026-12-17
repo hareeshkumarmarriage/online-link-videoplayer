@@ -3,6 +3,9 @@ import cors from "cors";
 import { rateLimit } from "express-rate-limit";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
+import { createWriteStream } from "node:fs";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { mkdir, writeFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 
@@ -62,12 +65,50 @@ function validateSource(raw) {
   return url.toString();
 }
 
+
+async function downloadSource(initialUrl, destination) {
+  let current = validateSource(initialUrl);
+  let response;
+  for (let redirects = 0; redirects <= 5; redirects++) {
+    response = await fetch(current, { redirect: "manual", signal: AbortSignal.timeout(2 * 60 * 60 * 1000) });
+    if ([301,302,303,307,308].includes(response.status)) {
+      const location = response.headers.get("location");
+      if (!location) throw new Error("OneDrive returned an invalid download redirect.");
+      current = validateSource(new URL(location, current).toString());
+      continue;
+    }
+    break;
+  }
+  if (!response?.ok || !response.body) throw new Error("Could not download the OneDrive video to the temporary processing disk (HTTP " + (response?.status || "unknown") + ").");
+  const declaredSize = Number(response.headers.get("content-length") || 0);
+  if (declaredSize && declaredSize > maxBytes) throw new Error("This video exceeds the configured worker source-size limit.");
+  let received = 0;
+  const meter = new TransformStream({
+    transform(chunk, controller) {
+      received += chunk.byteLength;
+      if (received > maxBytes) throw new Error("This video exceeds the configured worker source-size limit.");
+      controller.enqueue(chunk);
+    }
+  });
+  try {
+    await pipeline(Readable.fromWeb(response.body.pipeThrough(meter)), createWriteStream(destination));
+  } catch (error) {
+    await rm(destination, { force:true }).catch(() => {});
+    throw error;
+  }
+  return received;
+}
+
 async function processJob(job, sourceUrl) {
   const outputDir = path.join(hlsDir, job.id);
   await mkdir(outputDir, { recursive: true });
+  const sourcePath = path.join(outputDir, "source-video");
+  job.status = "downloading";
+  job.progress = 2;
+  job.sourceBytes = await downloadSource(sourceUrl, sourcePath);
   job.status = "probing";
   const probeJson = await new Promise((resolve, reject) => {
-    const child = spawn("ffprobe", ["-v","error","-show_streams","-show_format","-of","json",sourceUrl], { stdio:["ignore","pipe","pipe"] });
+    const child = spawn("ffprobe", ["-v","error","-show_streams","-show_format","-of","json",sourcePath], { stdio:["ignore","pipe","pipe"] });
     let out = "", err = "";
     child.stdout.on("data", c => out += c.toString());
     child.stderr.on("data", c => err = (err + c.toString()).slice(-8000));
@@ -87,7 +128,7 @@ async function processJob(job, sourceUrl) {
   job.status = "processing";
   job.progress = 5;
   await run("ffmpeg", [
-    "-y","-hide_banner","-loglevel","error","-i",sourceUrl,
+    "-y","-hide_banner","-loglevel","error","-i",sourcePath,
     "-map","0:"+video.index,"-an","-c:v","libx264","-preset","veryfast","-crf","23",
     "-pix_fmt","yuv420p","-force_key_frames","expr:gte(t,n_forced*6)",
     "-f","hls","-hls_time","6","-hls_playlist_type","vod","-hls_flags","independent_segments",
@@ -117,6 +158,7 @@ async function processJob(job, sourceUrl) {
   const master = "#EXTM3U\n#EXT-X-VERSION:3\n" + mediaLines +
     '\n#EXT-X-STREAM-INF:BANDWIDTH=6500000,AVERAGE-BANDWIDTH=4500000,CODECS="avc1.64001f,mp4a.40.2",AUDIO="aud"\nvideo.m3u8\n';
   await writeFile(path.join(outputDir,"master.m3u8"), master);
+  await rm(sourcePath, { force:true });
   job.status = "ready";
   job.progress = 100;
   job.audioTracks = audioNames;
