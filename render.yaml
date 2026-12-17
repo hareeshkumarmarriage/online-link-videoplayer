@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: linkplay-media-worker
+    runtime: docker
+    dockerfilePath: ./media-worker/Dockerfile
+    dockerContext: ./media-worker
+    plan: starter
+    healthCheckPath: /health
+    disk:
+      name: linkplay-hls-cache
+      mountPath: /data
+      sizeGB: 20
+    envVars:
+      - key: ALLOWED_ORIGINS
+        value: https://online-link-videoplayer.vercel.app
+      - key: RETENTION_HOURS
+        value: "24"
+      - key: MAX_CONCURRENT_JOBS
+        value: "1"
+      - key: MAX_SOURCE_BYTES
+        value: "21474836480"
