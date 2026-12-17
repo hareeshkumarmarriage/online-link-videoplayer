@@ -2,11 +2,11 @@ const workerUrl = (import.meta.env.VITE_MEDIA_WORKER_URL || "").replace(/\/$/, "
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
-export async function prepareOneDriveHls(sourceUrl, onStatus = () => {}) {
+export async function prepareOneDriveHls(sourceUrl, accessToken, onStatus = () => {}) {
   if (!workerUrl) throw new Error("The multi-audio processing service is not configured yet. Deploy media-worker and set VITE_MEDIA_WORKER_URL in Vercel.");
   const response = await fetch(workerUrl + "/api/jobs", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + accessToken },
     body: JSON.stringify({ sourceUrl }),
   });
   const created = await response.json().catch(() => ({}));
