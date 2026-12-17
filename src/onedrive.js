@@ -49,7 +49,7 @@ function encodeSharingUrl(url) {
   const bytes = new TextEncoder().encode(url);
   let binary = "";
   bytes.forEach(byte => { binary += String.fromCharCode(byte); });
-  return "u!" + btoa(binary).replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return "u!" + btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
 export async function connectAndResolveOneDriveVideo(sharingUrl) {
