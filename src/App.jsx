@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
+import { connectAndResolveOneDriveVideo } from "./onedrive";
 import {
   Link2, Play, Pause, Radio, AudioLines, Info, ExternalLink,
   Volume2, VolumeX, Maximize, Minimize, PictureInPicture2,
@@ -54,6 +55,7 @@ export default function App() {
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
   const [speed, setSpeed] = useState("1");
+  const [oneDriveFileName, setOneDriveFileName] = useState("");
   const videoRef = useRef(null);
   const hlsRef = useRef(null);
   const frameRef = useRef(null);
@@ -121,7 +123,7 @@ export default function App() {
     return () => ["timeupdate", "loadedmetadata", "durationchange", "play", "pause", "volumechange", "ended"].forEach(e => video.removeEventListener(e, update));
   }, [source, mode]);
 
-  function loadVideo(event) {
+  async function loadVideo(event) {
     event?.preventDefault();
     const value = input.trim();
     const iframeSource = getIframeSource(value);
@@ -130,16 +132,34 @@ export default function App() {
       const parsed = new URL(candidate);
       if (!["http:", "https:"].includes(parsed.protocol)) throw new Error();
     } catch {
-      setMessage("Paste a valid http/https video URL or the complete OneDrive iframe embed code.");
+      setMessage("Paste a valid http/https video URL or a direct MP4/HLS URL.");
       return;
     }
-    setTracks([]); setSelectedTrack("-1"); setMessage(""); setIsLoading(false);
-    setCurrentTime(0); setDuration(0); setPlaying(false);
-    if (iframeSource) { setMode("onedrive-embed"); setSource(iframeSource); }
-    else if (isOneDriveLink(candidate)) {
-      setMode(isOneDriveEmbedUrl(candidate) ? "onedrive-embed" : "onedrive-share");
-      setSource(candidate);
-    } else { setMode(isHlsLink(candidate) ? "hls" : "direct"); setSource(candidate); }
+    setTracks([]); setSelectedTrack("-1"); setMessage("");
+    setCurrentTime(0); setDuration(0); setPlaying(false); setOneDriveFileName("");
+    if (iframeSource) {
+      setMode("onedrive-embed");
+      setSource(iframeSource);
+      setMessage("This is an embed URL. Paste the original OneDrive sharing link to connect through Microsoft Graph and use LinkPlay controls.");
+      return;
+    }
+    if (isOneDriveLink(candidate)) {
+      setIsLoading(true);
+      try {
+        const file = await connectAndResolveOneDriveVideo(candidate);
+        setOneDriveFileName(file.name);
+        setMode("direct");
+        setSource(file.downloadUrl);
+        setMessage(`Connected to OneDrive: ${file.name}. The video is streamed from your OneDrive storage.`);
+      } catch (error) {
+        setMessage(error?.message || "Could not connect to OneDrive.");
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+    setMode(isHlsLink(candidate) ? "hls" : "direct");
+    setSource(candidate);
   }
   function changeAudioTrack(value) {
     setSelectedTrack(value);
@@ -210,7 +230,7 @@ export default function App() {
           </div>
           <button className="load-button" type="submit"><Play size={16} fill="currentColor" /> Load video</button>
         </form>
-        <div className="supported"><span>SUPPORTED</span><b>OneDrive</b><i /><b>HLS audio tracks</b><i /><b>MP4 / WebM</b></div>
+        <div className="supported"><span>SUPPORTED</span><b>OneDrive personal</b><i /><b>HLS audio tracks</b><i /><b>MP4 / WebM</b></div>
       </section>
 
       <section className="player-section">
@@ -270,7 +290,7 @@ export default function App() {
           <div className="source-link"><a href={source} target="_blank" rel="noreferrer">Open source <ExternalLink size={14} /></a></div>
         </div>
         {isOneDrive && <div className="notice"><Info size={16} /><span><b>OneDrive audio limitation:</b> this video is playing inside Microsoft's embedded player. Its audio-track menu, if provided by Microsoft for this file, must be used inside that player. A website cannot add its own audio selector to an embedded cross-origin player. For LinkPlay's own audio selector, the source must provide an HLS stream with alternate audio tracks or a direct video format/browser that exposes them.</span></div>}
-        {message && <div className="notice"><Info size={16} /><span>{message}</span></div>}
+        {oneDriveFileName && <div className="notice"><Info size={16} /><span><b>OneDrive connected:</b> {oneDriveFileName}. The original file remains in your OneDrive; LinkPlay uses its temporary Microsoft Graph streaming URL.</span></div>}{message && <div className="notice"><Info size={16} /><span>{message}</span></div>}
       </section>
 
       <section className="help-card">
